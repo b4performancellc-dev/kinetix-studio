@@ -68,7 +68,7 @@ def main() -> int:
         if ram_gb is not None and ram_gb >= 36:
             target = "wan-14b"
         elif ram_gb is not None and ram_gb >= 24:
-            target = "wan-14b-gguf"
+            target = "wan-1.3b"
         else:
             target = "ltx-2b"
 

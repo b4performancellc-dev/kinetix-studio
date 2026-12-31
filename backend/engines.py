@@ -574,6 +574,8 @@ def _run_diffusers_mps(
     enriched_prompt: str,
     on_progress: ProgressCallback,
 ) -> dict[str, str]:
+    import gc
+
     try:
         import torch  # type: ignore
         from diffusers.utils import export_to_video  # type: ignore
@@ -591,81 +593,130 @@ def _run_diffusers_mps(
         "Lightricks/LTX-Video" if engine == "ltx_mps" else "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
     )
 
-    on_progress(12, f"Loading {model_id} onto Apple {device.upper()}…")
-    w, h = resolve_dimensions(job["aspect_ratio"], job.get("resolution", "480p"))
-    fps = int(job.get("fps", 24))
-    num_frames = max(17, min(121, int(float(job.get("duration", 4.0)) * fps)))
+    # Detect Mac Unified Memory to tune safe peak-memory settings (e.g. 24GB Mac mini)
+    ram_gb: float | None = None
+    if platform.system() == "Darwin":
+        try:
+            ram_gb = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip()) / (1024**3)
+        except Exception:
+            ram_gb = None
+    low_or_mid_ram = ram_gb is not None and ram_gb <= 26
+
+    req_res = job.get("resolution", "480p")
+    if low_or_mid_ram and req_res == "1080p":
+        # Prevent MPS OOM on 16GB-24GB Macs while keeping crisp 480p/720p output
+        req_res = "480p" if engine != "ltx_mps" else "720p"
+
+    w, h = resolve_dimensions(job["aspect_ratio"], req_res)
+    # Wan 2.1 native training cadence is 16 fps; LTX-Video uses 24 fps
+    fps = 16 if engine != "ltx_mps" else int(job.get("fps", 24))
+    max_frames = 81 if low_or_mid_ram else 121
+    num_frames = max(17, min(max_frames, int(float(job.get("duration", 4.0)) * fps)))
     # Wan & LTX expect 4k+1 / 8k+1 frame counts
     num_frames = ((num_frames - 1) // 8) * 8 + 1
+    total_steps = 25 if low_or_mid_ram else 30
 
+    on_progress(12, f"Loading {model_id} onto Apple {device.upper()} ({w}x{h}, {num_frames}f)…")
     generator = torch.Generator(device="cpu").manual_seed(int(job.get("seed", 42)))
 
-    if engine == "ltx_mps":
-        from diffusers import LTXImageToVideoPipeline, LTXPipeline  # type: ignore
+    def _step_cb(_pipe: Any, step_idx: int, _timestep: Any, cb_kwargs: dict[str, Any]) -> dict[str, Any]:
+        pct = 24 + int(((step_idx + 1) / max(1, total_steps)) * 62)
+        on_progress(min(86, pct), f"Denoising step {step_idx + 1}/{total_steps} on Apple {device.upper()}…")
+        return cb_kwargs
 
-        start_img = _load_fitted_image(job.get("start_frame_path", ""), w, h)
-        if start_img is not None:
-            pipe = LTXImageToVideoPipeline.from_pretrained(model_id, torch_dtype=dtype)
+    pipe = None
+    try:
+        if device == "mps" and hasattr(torch, "mps"):
+            torch.mps.empty_cache()
+
+        if engine == "ltx_mps":
+            from diffusers import LTXImageToVideoPipeline, LTXPipeline  # type: ignore
+
+            start_img = _load_fitted_image(job.get("start_frame_path", ""), w, h)
+            if start_img is not None:
+                pipe = LTXImageToVideoPipeline.from_pretrained(model_id, torch_dtype=dtype)
+            else:
+                pipe = LTXPipeline.from_pretrained(model_id, torch_dtype=dtype)
+            pipe.to(device)
+            if hasattr(pipe, "enable_attention_slicing"):
+                pipe.enable_attention_slicing()
+            if hasattr(pipe, "vae"):
+                if hasattr(pipe.vae, "enable_tiling"):
+                    pipe.vae.enable_tiling()
+                if hasattr(pipe.vae, "enable_slicing"):
+                    pipe.vae.enable_slicing()
+
+            on_progress(24, f"Starting LTX-Video ({total_steps} steps on Apple {device.upper()})…")
+            kwargs: dict[str, Any] = {
+                "prompt": enriched_prompt,
+                "negative_prompt": job.get("negative_prompt") or "worst quality, inconsistent motion, blurry, jittery",
+                "width": w,
+                "height": h,
+                "num_frames": num_frames,
+                "num_inference_steps": total_steps,
+                "generator": generator,
+                "callback_on_step_end": _step_cb,
+            }
+            if start_img is not None:
+                kwargs["image"] = start_img
+            video_frames = pipe(**kwargs).frames[0]
         else:
-            pipe = LTXPipeline.from_pretrained(model_id, torch_dtype=dtype)
-        pipe.to(device)
-        if hasattr(pipe, "vae") and hasattr(pipe.vae, "enable_tiling"):
-            pipe.vae.enable_tiling()
-        on_progress(40, "Denoising video latents on Apple Silicon MPS…")
-        kwargs: dict[str, Any] = {
-            "prompt": enriched_prompt,
-            "negative_prompt": job.get("negative_prompt") or "worst quality, inconsistent motion, blurry, jittery",
-            "width": w,
-            "height": h,
-            "num_frames": num_frames,
-            "num_inference_steps": 30,
-            "generator": generator,
-        }
-        if start_img is not None:
-            kwargs["image"] = start_img
-        video_frames = pipe(**kwargs).frames[0]
-    else:
-        from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanPipeline  # type: ignore
+            from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanPipeline  # type: ignore
 
-        vae = AutoencoderKLWan.from_pretrained(model_id, subfolder="vae", torch_dtype=torch.float32)
-        start_img = _load_fitted_image(job.get("start_frame_path", ""), w, h)
-        if start_img is not None and "I2V" in model_id:
-            pipe = WanImageToVideoPipeline.from_pretrained(model_id, vae=vae, torch_dtype=dtype)
+            vae = AutoencoderKLWan.from_pretrained(model_id, subfolder="vae", torch_dtype=torch.float32)
+            start_img = _load_fitted_image(job.get("start_frame_path", ""), w, h)
+            if start_img is not None and "I2V" in model_id:
+                pipe = WanImageToVideoPipeline.from_pretrained(model_id, vae=vae, torch_dtype=dtype)
+            else:
+                pipe = WanPipeline.from_pretrained(model_id, vae=vae, torch_dtype=dtype)
+            pipe.to(device)
+            if hasattr(pipe, "enable_attention_slicing"):
+                pipe.enable_attention_slicing()
+            if hasattr(pipe, "vae"):
+                if hasattr(pipe.vae, "enable_tiling"):
+                    pipe.vae.enable_tiling()
+                if hasattr(pipe.vae, "enable_slicing"):
+                    pipe.vae.enable_slicing()
+
+            on_progress(24, f"Starting Wan 2.1 ({total_steps} steps on Apple {device.upper()})…")
+            kwargs = {
+                "prompt": enriched_prompt,
+                "negative_prompt": job.get("negative_prompt") or "blurry, low quality, distorted, artifacts",
+                "height": h,
+                "width": w,
+                "num_frames": num_frames,
+                "num_inference_steps": total_steps,
+                "guidance_scale": 5.0,
+                "generator": generator,
+                "callback_on_step_end": _step_cb,
+            }
+            if start_img is not None and "I2V" in model_id:
+                kwargs["image"] = start_img
+            video_frames = pipe(**kwargs).frames[0]
+
+        on_progress(88, "Encoding H.264 MP4…")
+        clip_id = job["id"]
+        out_name = f"{clip_id}.mp4"
+        thumb_name = f"{clip_id}_thumb.jpg"
+        export_to_video(video_frames, str(RENDERS_DIR / out_name), fps=fps)
+
+        mid = video_frames[len(video_frames) // 2]
+        if isinstance(mid, Image.Image):
+            mid.save(RENDERS_DIR / thumb_name, format="JPEG", quality=88)
         else:
-            pipe = WanPipeline.from_pretrained(model_id, vae=vae, torch_dtype=dtype)
-        pipe.to(device)
-        on_progress(40, "Generating Wan 2.1 video on Apple Silicon MPS…")
-        kwargs = {
-            "prompt": enriched_prompt,
-            "negative_prompt": job.get("negative_prompt") or "blurry, low quality, distorted, artifacts",
-            "height": h,
-            "width": w,
-            "num_frames": num_frames,
-            "guidance_scale": 5.0,
-            "generator": generator,
+            Image.fromarray(mid).save(RENDERS_DIR / thumb_name, format="JPEG", quality=88)
+
+        on_progress(100, "Generation complete")
+        return {
+            "output_path": f"renders/{out_name}",
+            "thumbnail_path": f"renders/{thumb_name}",
+            "output_type": "mp4",
         }
-        if start_img is not None and "I2V" in model_id:
-            kwargs["image"] = start_img
-        video_frames = pipe(**kwargs).frames[0]
-
-    on_progress(88, "Encoding output MP4…")
-    clip_id = job["id"]
-    out_name = f"{clip_id}.mp4"
-    thumb_name = f"{clip_id}_thumb.jpg"
-    export_to_video(video_frames, str(RENDERS_DIR / out_name), fps=fps)
-
-    mid = video_frames[len(video_frames) // 2]
-    if isinstance(mid, Image.Image):
-        mid.save(RENDERS_DIR / thumb_name, format="JPEG", quality=88)
-    else:
-        Image.fromarray(mid).save(RENDERS_DIR / thumb_name, format="JPEG", quality=88)
-
-    on_progress(100, "Generation complete")
-    return {
-        "output_path": f"renders/{out_name}",
-        "thumbnail_path": f"renders/{thumb_name}",
-        "output_type": "mp4",
-    }
+    finally:
+        del pipe
+        gc.collect()
+        if device == "mps" and hasattr(torch, "mps"):
+            torch.mps.empty_cache()
 
 
 # ---------------------------------------------------------------------------
