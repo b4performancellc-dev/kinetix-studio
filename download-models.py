@@ -22,10 +22,16 @@ MODELS = {
         "min_ram": 16,
         "label": "Wan 2.1 1.3B (Great motion physics — ideal for 16GB–32GB Macs)",
     },
+    "wan-14b-gguf": {
+        "repo": "city96/Wan2.1-T2V-14B-gguf",
+        "filename": "wan2.1-t2v-14b-Q4_K_M.gguf",
+        "min_ram": 24,
+        "label": "Wan 2.1 14B Q4_K_M GGUF (Best $0 Mac mini quality — 24GB+ RAM via ComfyUI)",
+    },
     "wan-14b": {
         "repo": "Wan-AI/Wan2.1-T2V-14B-Diffusers",
         "min_ram": 36,
-        "label": "Wan 2.1 14B (Kling-tier fidelity — for 36GB–64GB+ Max/Ultra Macs)",
+        "label": "Wan 2.1 14B Full (Kling-tier fidelity — for 36GB–64GB+ Max/Ultra Macs)",
     },
 }
 
@@ -51,7 +57,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        from huggingface_hub import snapshot_download  # type: ignore
+        from huggingface_hub import hf_hub_download, snapshot_download  # type: ignore
     except ImportError:
         print("Error: huggingface_hub is not installed. Run ./setup-mac.sh first.", file=sys.stderr)
         return 1
@@ -62,14 +68,17 @@ def main() -> int:
         if ram_gb is not None and ram_gb >= 36:
             target = "wan-14b"
         elif ram_gb is not None and ram_gb >= 24:
-            target = "wan-1.3b"
+            target = "wan-14b-gguf"
         else:
             target = "ltx-2b"
 
     info = MODELS[target]
     print(f"Detected Mac RAM: {ram_gb or 'Unknown'} GB")
     print(f"Downloading {info['label']} ({info['repo']})...")
-    path = snapshot_download(repo_id=info["repo"])
+    if "filename" in info:
+        path = hf_hub_download(repo_id=info["repo"], filename=info["filename"])
+    else:
+        path = snapshot_download(repo_id=info["repo"])
     print(f"\nModel cached locally at: {path}")
     print("You can now generate videos offline for $0 in Kinetix Studio.")
     return 0

@@ -149,11 +149,33 @@ def detect_hardware() -> dict[str, Any]:
             },
             {
                 "id": "comfyui",
-                "name": "ComfyUI Local Bridge",
+                "name": "ComfyUI Local Bridge (Wan 1.3B / I2V)",
                 "model_id": "comfyui-wan-2.1",
                 "ready": comfyui_online,
                 "cost": "$0 (Local Server)",
-                "vram_note": f"Connects to {COMFYUI_URL} (Wan / LTX / GGUF)",
+                "vram_note": f"Connects to {COMFYUI_URL} (T2V & Start-Frame I2V)",
+                "supports_i2v": True,
+                "supports_keyframes": True,
+                "supports_elements": True,
+            },
+            {
+                "id": "comfyui_wan14b_gguf",
+                "name": "Wan 2.1 14B GGUF (Best $0 Mac Quality)",
+                "model_id": "wan2.1-t2v-14b-Q4_K_M.gguf",
+                "ready": comfyui_online,
+                "cost": "$0 (Quantized 14B)",
+                "vram_note": "24GB+ Mac mini via ComfyUI-GGUF — closest $0 match to Kling 2.0",
+                "supports_i2v": True,
+                "supports_keyframes": True,
+                "supports_elements": True,
+            },
+            {
+                "id": "kling_byok",
+                "name": "Kling AI Cloud (Optional BYOK Hero Shots)",
+                "model_id": "kling-v2-master",
+                "ready": bool(os.environ.get("KLING_API_KEY")),
+                "cost": "Optional BYOK (Off by default)",
+                "vram_note": "Disabled unless KLING_API_KEY is set locally — $0 default",
                 "supports_i2v": True,
                 "supports_keyframes": True,
                 "supports_elements": True,
@@ -244,8 +266,10 @@ def run_generation_job(
 
     if engine in ("ltx_mps", "wan_mps", "wan_14b_mps"):
         return _run_diffusers_mps(job, enriched_prompt, on_progress)
-    if engine == "comfyui":
+    if engine in ("comfyui", "comfyui_wan14b_gguf"):
         return _run_comfyui(job, enriched_prompt, elements, on_progress)
+    if engine == "kling_byok":
+        return _run_kling_byok(job, enriched_prompt, on_progress)
     return _run_preview_engine(job, enriched_prompt, elements, on_progress)
 
 
@@ -683,9 +707,14 @@ def _run_comfyui(
     start_abs = (MEDIA_DIR / start_rel) if start_rel else None
     use_i2v = bool(start_abs and start_abs.exists())
 
-    on_progress(15, f"Building ComfyUI Wan 2.1 {'I2V' if use_i2v else 'T2V'} workflow graph…")
+    on_progress(15, f"Building ComfyUI Wan 2.1 {'I2V' if use_i2v else ('14B GGUF' if job.get('engine') == 'comfyui_wan14b_gguf' else 'T2V')} workflow graph…")
     w, h = resolve_dimensions(job["aspect_ratio"], job.get("resolution", "480p"))
-    wf_name = "wan21_i2v_api.json" if use_i2v else "wan21_t2v_api.json"
+    if use_i2v:
+        wf_name = "wan21_i2v_api.json"
+    elif job.get("engine") == "comfyui_wan14b_gguf":
+        wf_name = "wan21_14b_gguf_mac_api.json"
+    else:
+        wf_name = "wan21_t2v_api.json"
     workflow_path = Path(__file__).resolve().parent / "workflows" / wf_name
     workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
 
@@ -754,6 +783,71 @@ def _run_comfyui(
         on_progress(min(90, 30 + int((time.time() - start_t) / 2)), "Rendering in local ComfyUI…")
 
     raise RuntimeError("Timed out waiting for ComfyUI render.")
+
+
+def _run_kling_byok(
+    job: dict[str, Any],
+    enriched_prompt: str,
+    on_progress: ProgressCallback,
+) -> dict[str, str]:
+    api_key = os.environ.get("KLING_API_KEY", "").strip()
+    api_base = os.environ.get("KLING_API_BASE", "https://api.klingai.com/v1/videos/text2video").strip()
+    if not api_key:
+        raise RuntimeError(
+            "Kling AI Cloud (BYOK) is disabled by default so you never spend money accidentally. "
+            "Use a $0 local engine (Wan 2.1 / LTX-Video / ComfyUI GGUF), or set KLING_API_KEY in your local shell to opt in."
+        )
+
+    on_progress(20, "Submitting hero shot to Kling AI (BYOK)…")
+    payload = json.dumps(
+        {
+            "model_name": job.get("model_id") or "kling-v2-master",
+            "prompt": enriched_prompt,
+            "negative_prompt": job.get("negative_prompt") or "",
+            "aspect_ratio": job.get("aspect_ratio", "16:9"),
+            "duration": "5" if float(job.get("duration", 5.0)) <= 5.0 else "10",
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        api_base,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    task_id = (data.get("data") or {}).get("task_id")
+    if not task_id:
+        raise RuntimeError(f"Unexpected Kling API response: {data}")
+
+    status_base = api_base.rstrip("/")
+    for step in range(90):
+        time.sleep(3.0)
+        poll_req = urllib.request.Request(
+            f"{status_base}/{task_id}",
+            headers={"Authorization": f"Bearer {api_key}"},
+            method="GET",
+        )
+        with urllib.request.urlopen(poll_req, timeout=20) as resp:
+            poll = json.loads(resp.read().decode("utf-8"))
+        d = poll.get("data") or {}
+        st = d.get("task_status", "")
+        if st == "succeed":
+            videos = (d.get("task_result") or {}).get("videos") or []
+            if not videos or not videos[0].get("url"):
+                raise RuntimeError("Kling task succeeded but returned no video URL.")
+            out_name = f"{job['id']}.mp4"
+            urllib.request.urlretrieve(videos[0]["url"], RENDERS_DIR / out_name)
+            on_progress(100, "Downloaded Kling hero shot")
+            return {"output_path": f"renders/{out_name}", "thumbnail_path": "", "output_type": "mp4"}
+        if st == "failed":
+            raise RuntimeError(d.get("task_status_msg") or "Kling generation failed.")
+        on_progress(min(92, 25 + step), f"Rendering on Kling AI ({st or 'processing'})…")
+
+    raise RuntimeError("Timed out waiting for Kling AI task.")
 
 
 # ---------------------------------------------------------------------------
