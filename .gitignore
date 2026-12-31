@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Local studio runtime data (SQLite DB, uploads, renders, exports)
+backend/data/
+
+# OS & editor files
+.DS_Store
+*.swp
+.vscode/
+.idea/

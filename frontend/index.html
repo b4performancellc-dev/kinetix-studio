@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kinetix Studio — Local Zero-Cost AI Video Studio for Apple Silicon</title>
+  <meta name="description" content="Local, zero-cost AI video generation studio for Apple Silicon powered by Wan 2.1, LTX-Video, and ComfyUI." />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Top Studio Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <h1 class="brand-title">KINETIX</h1>
+          <span class="brand-tag">$0 LOCAL</span>
+        </div>
+
+        <div class="project-picker">
+          <label for="project-select" class="sr-only">Active Project</label>
+          <select id="project-select" class="select-compact"></select>
+          <button id="btn-new-project" class="btn-icon" title="New Project" aria-label="New Project">+</button>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div id="hardware-status" class="hw-pill" title="Detected local compute capabilities">
+          <span class="status-dot"></span>
+          <span id="hw-status-text">Detecting local hardware…</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-open-setup" class="btn-secondary">Apple Silicon Setup</button>
+        <button id="btn-export-reel" class="btn-primary">Export Film</button>
+      </div>
+    </header>
+
+    <!-- Main 3-Column Workspace -->
+    <main class="workspace">
+      <!-- Left Director's Dock -->
+      <aside class="dock-left" aria-label="Shot Composer">
+        <div class="mode-tabs" role="tablist" aria-label="Generation Mode">
+          <button class="mode-tab active" data-mode="t2v" role="tab" aria-selected="true">Text to Video</button>
+          <button class="mode-tab" data-mode="i2v" role="tab" aria-selected="false">Image to Video</button>
+          <button class="mode-tab" data-mode="keyframes" role="tab" aria-selected="false">Keyframes</button>
+        </div>
+
+        <div class="dock-scroll">
+          <!-- Prompt Composer -->
+          <section class="panel-section">
+            <div class="section-head">
+              <label for="prompt-input" class="section-label">Director's Prompt</label>
+              <button id="btn-sample-prompt" class="link-btn" type="button">Inspire me</button>
+            </div>
+            <textarea
+              id="prompt-input"
+              class="textarea"
+              rows="4"
+              placeholder="Describe subject, action, lighting, lens, and atmosphere. Type or click @Elements below to keep characters consistent…"
+            ></textarea>
+
+            <!-- Active @Element Chips -->
+            <div class="element-bar">
+              <span class="micro-label">Bind @Elements:</span>
+              <div id="prompt-element-chips" class="chip-row"></div>
+            </div>
+
+            <details class="advanced-fold">
+              <summary>Negative prompt &amp; seed</summary>
+              <div class="fold-body">
+                <label class="field-label" for="negative-prompt">Negative Prompt</label>
+                <input
+                  id="negative-prompt"
+                  class="input"
+                  type="text"
+                  value="blurry, jittery, distorted hands, watermark, low quality"
+                />
+                <div class="seed-row">
+                  <div class="field-group">
+                    <label class="field-label" for="seed-input">Seed</label>
+                    <input id="seed-input" class="input mono" type="number" value="42" />
+                  </div>
+                  <button id="btn-random-seed" class="btn-secondary btn-sm" type="button">Randomize</button>
+                </div>
+              </div>
+            </details>
+          </section>
+
+          <!-- Keyframe Dropzones (Shown in I2V / Keyframes mode, or toggleable) -->
+          <section id="keyframe-section" class="panel-section">
+            <div class="section-head">
+              <span class="section-label">Start &amp; End Keyframes</span>
+              <span class="micro-label">Optional in T2V</span>
+            </div>
+            <div class="keyframe-grid">
+              <div class="dropzone" id="start-frame-zone" tabindex="0" role="button" aria-label="Upload Start Keyframe">
+                <input type="file" id="start-frame-file" accept="image/*" hidden />
+                <img id="start-frame-preview" class="dropzone-img" alt="Start frame preview" hidden />
+                <div class="dropzone-placeholder" id="start-frame-placeholder">
+                  <span class="drop-plus">+</span>
+                  <span>Start Frame</span>
+                </div>
+                <button id="clear-start-frame" class="drop-clear" type="button" title="Clear start frame" hidden>&times;</button>
+              </div>
+
+              <div class="dropzone" id="end-frame-zone" tabindex="0" role="button" aria-label="Upload End Keyframe">
+                <input type="file" id="end-frame-file" accept="image/*" hidden />
+                <img id="end-frame-preview" class="dropzone-img" alt="End frame preview" hidden />
+                <div class="dropzone-placeholder" id="end-frame-placeholder">
+                  <span class="drop-plus">+</span>
+                  <span>End Frame</span>
+                </div>
+                <button id="clear-end-frame" class="drop-clear" type="button" title="Clear end frame" hidden>&times;</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Camera Motion Rig -->
+          <section class="panel-section">
+            <div class="section-head">
+              <span class="section-label">Camera Motion Rig</span>
+              <button id="btn-reset-camera" class="link-btn" type="button">Reset</button>
+            </div>
+
+            <div class="camera-presets" id="camera-presets">
+              <button type="button" class="preset-btn active" data-preset="dolly_in">Dolly In</button>
+              <button type="button" class="preset-btn" data-preset="dolly_out">Dolly Out</button>
+              <button type="button" class="preset-btn" data-preset="pan_right">Pan Right</button>
+              <button type="button" class="preset-btn" data-preset="pan_left">Pan Left</button>
+              <button type="button" class="preset-btn" data-preset="crane_up">Crane Up</button>
+              <button type="button" class="preset-btn" data-preset="orbit">Orbit</button>
+              <button type="button" class="preset-btn" data-preset="handheld">Handheld</button>
+              <button type="button" class="preset-btn" data-preset="static">Static</button>
+            </div>
+
+            <div class="camera-sliders">
+              <label class="slider-row">
+                <span>Pan</span>
+                <input id="cam-pan" type="range" min="-1" max="1" step="0.05" value="0" />
+                <output id="cam-pan-val" class="mono">0.00</output>
+              </label>
+              <label class="slider-row">
+                <span>Tilt</span>
+                <input id="cam-tilt" type="range" min="-1" max="1" step="0.05" value="0" />
+                <output id="cam-tilt-val" class="mono">0.00</output>
+              </label>
+              <label class="slider-row">
+                <span>Dolly / Zoom</span>
+                <input id="cam-zoom" type="range" min="-1" max="1" step="0.05" value="0.35" />
+                <output id="cam-zoom-val" class="mono">0.35</output>
+              </label>
+              <label class="slider-row">
+                <span>Roll</span>
+                <input id="cam-roll" type="range" min="-1" max="1" step="0.05" value="0" />
+                <output id="cam-roll-val" class="mono">0.00</output>
+              </label>
+            </div>
+          </section>
+
+          <!-- Model & Format Settings -->
+          <section class="panel-section">
+            <div class="section-head">
+              <span class="section-label">Local Engine &amp; Format</span>
+              <span class="cost-tag">$0 / clip</span>
+            </div>
+
+            <label class="field-label" for="engine-select">Video Engine</label>
+            <select id="engine-select" class="select"></select>
+            <p id="engine-note" class="helper-text"></p>
+
+            <div class="format-grid">
+              <div class="field-group">
+                <label class="field-label" for="aspect-select">Aspect</label>
+                <select id="aspect-select" class="select">
+                  <option value="16:9" selected>16:9 Wide</option>
+                  <option value="2.39:1">2.39:1 Scope</option>
+                  <option value="9:16">9:16 Vertical</option>
+                  <option value="1:1">1:1 Square</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="resolution-select">Quality</label>
+                <select id="resolution-select" class="select">
+                  <option value="480p">480p Fast</option>
+                  <option value="720p" selected>720p HD</option>
+                  <option value="1080p">1080p Master</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="duration-select">Length</label>
+                <select id="duration-select" class="select">
+                  <option value="3">3 sec</option>
+                  <option value="5" selected>5 sec</option>
+                  <option value="8">8 sec</option>
+                </select>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="dock-footer">
+          <button id="btn-generate" class="btn-generate" type="button">
+            <span class="gen-label">Generate Shot</span>
+            <span class="gen-sub">$0 Local</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Center Cinema Viewport -->
+      <section class="stage-area" aria-label="Cinema Monitor">
+        <div class="monitor-frame">
+          <div class="monitor-hud-top">
+            <span id="monitor-title" class="monitor-title">No clip loaded</span>
+            <div class="monitor-badges">
+              <span id="monitor-meta" class="meta-chip mono">16:9 • 24 FPS</span>
+              <span id="monitor-timecode" class="timecode mono">00:00:00:00</span>
+            </div>
+          </div>
+
+          <div class="viewport" id="viewport">
+            <video id="stage-video" class="stage-media" controls loop playsinline hidden></video>
+            <img id="stage-webp" class="stage-media" alt="Animated clip preview" hidden />
+
+            <!-- Empty state -->
+            <div id="stage-empty" class="stage-empty">
+              <div class="empty-emblem" aria-hidden="true"></div>
+              <h2>Your Local Cinema Stage</h2>
+              <p>Compose a shot on the left using <strong>Wan 2.1</strong>, <strong>LTX-Video</strong>, or the built-in <strong>Instant Cinema Preview</strong>—100% free on your machine.</p>
+              <div class="starter-grid">
+                <button type="button" class="starter-card" data-starter="0">
+                  <span class="starter-kicker">Sci-Fi Establishing</span>
+                  <span class="starter-text">Rain-soaked Neo-Tokyo alley at dusk, slow dolly in, volumetric amber streetlamps</span>
+                </button>
+                <button type="button" class="starter-card" data-starter="1">
+                  <span class="starter-kicker">Desert Epic</span>
+                  <span class="starter-text">Lone traveler walking across golden wind-swept dunes at sunset, 2.39:1 anamorphic</span>
+                </button>
+                <button type="button" class="starter-card" data-starter="2">
+                  <span class="starter-kicker">Nature Macro</span>
+                  <span class="starter-text">Misty emerald mountain ridge emerging through low clouds at dawn, smooth crane up</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Rendering progress overlay -->
+            <div id="stage-progress" class="stage-progress" hidden>
+              <div class="progress-card">
+                <div class="progress-header">
+                  <span id="progress-status">Rendering shot…</span>
+                  <span id="progress-pct" class="mono">0%</span>
+                </div>
+                <div class="progress-track">
+                  <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="transport-bar">
+            <div class="transport-left">
+              <button id="btn-play-sequence" class="btn-secondary btn-sm" type="button">Play Timeline</button>
+              <button id="btn-add-to-timeline" class="btn-secondary btn-sm" type="button" disabled>+ Add to Timeline</button>
+            </div>
+            <div class="transport-right">
+              <a id="btn-download-clip" class="btn-secondary btn-sm disabled-link" download>Download</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Asset Library -->
+      <aside class="dock-right" aria-label="Asset Library">
+        <div class="bin-tabs" role="tablist">
+          <button class="bin-tab active" data-bin="clips" role="tab" aria-selected="true">Clips <span id="clips-count" class="count-pill">0</span></button>
+          <button class="bin-tab" data-bin="elements" role="tab" aria-selected="false">Elements <span id="elements-count" class="count-pill">0</span></button>
+        </div>
+
+        <div id="bin-clips" class="bin-panel">
+          <div id="clips-list" class="clips-list"></div>
+        </div>
+
+        <div id="bin-elements" class="bin-panel" hidden>
+          <div class="bin-actions">
+            <button id="btn-new-element" class="btn-primary btn-full" type="button">+ New @Element</button>
+          </div>
+          <p class="helper-text">Save reusable characters, props, or locations. Click any element to bind it into your prompt.</p>
+          <div id="elements-list" class="elements-list"></div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Bottom Multi-Shot Storyboard Timeline -->
+    <section class="timeline-dock" aria-label="Multi-Shot Storyboard Timeline">
+      <div class="timeline-header">
+        <div class="timeline-title-group">
+          <span class="section-label">Storyboard Timeline</span>
+          <span id="timeline-summary" class="mono muted-text">0 shots • 0.0s</span>
+        </div>
+        <div class="timeline-controls">
+          <span id="sequence-indicator" class="seq-badge" hidden>Playing Sequence…</span>
+          <button id="btn-timeline-play" class="btn-secondary btn-sm" type="button">Play Sequence</button>
+          <button id="btn-timeline-export" class="btn-primary btn-sm" type="button">Stitch &amp; Export</button>
+        </div>
+      </div>
+
+      <div id="timeline-track" class="timeline-track">
+        <div class="timeline-empty">Generate a clip and click <strong>+ Add to Timeline</strong> to assemble your multi-shot film.</div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Native Dialog: New Project -->
+  <dialog id="dialog-project" class="modal">
+    <form id="form-project" method="dialog" class="modal-box">
+      <div class="modal-header">
+        <h3>New Studio Project</h3>
+        <button type="button" class="btn-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="proj-name">Project Title</label>
+        <input id="proj-name" class="input" type="text" required placeholder="e.g. Cyberpunk Short Film" />
+        <label class="field-label" for="proj-desc">Notes</label>
+        <input id="proj-desc" class="input" type="text" placeholder="Optional visual direction or notes" />
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" data-close-dialog>Cancel</button>
+        <button type="submit" class="btn-primary">Create Project</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Dialog: New @Element -->
+  <dialog id="dialog-element" class="modal">
+    <form id="form-element" class="modal-box">
+      <div class="modal-header">
+        <h3>Create Reusable @Element</h3>
+        <button type="button" class="btn-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="two-col">
+          <div class="field-group">
+            <label class="field-label" for="el-name">Name</label>
+            <input id="el-name" class="input" type="text" required placeholder="e.g. Mira Vance" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="el-category">Category</label>
+            <select id="el-category" class="select">
+              <option value="character">Character</option>
+              <option value="object">Prop / Object</option>
+              <option value="environment">Environment</option>
+              <option value="style">Visual Style</option>
+            </select>
+          </div>
+        </div>
+        <label class="field-label" for="el-desc">Visual DNA (Consistent Prompt Description)</label>
+        <textarea id="el-desc" class="textarea" rows="3" required placeholder="e.g. woman in her late 20s, silver bob haircut, worn olive flight jacket, warm rim lighting"></textarea>
+        <label class="field-label" for="el-image">Reference Image (Optional)</label>
+        <input id="el-image" class="input" type="file" accept="image/*" />
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" data-close-dialog>Cancel</button>
+        <button type="submit" class="btn-primary">Save @Element</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Dialog: Apple Silicon Setup Guide -->
+  <dialog id="dialog-setup" class="modal modal-wide">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Apple Silicon $0 Setup Guide</h3>
+        <button type="button" class="btn-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="modal-body setup-body">
+        <p>Run <strong>Kinetix Studio</strong> locally on your M1/M2/M3/M4 Mac with zero subscriptions or API fees.</p>
+
+        <div class="setup-step">
+          <h4>1. One-Command Mac Install</h4>
+          <pre class="code-block">cd kinetix-studio
+chmod +x setup-mac.sh start.sh
+./setup-mac.sh</pre>
+        </div>
+
+        <div class="setup-step">
+          <h4>2. Recommended Free Open-Weights Models by Mac RAM</h4>
+          <table class="ram-table">
+            <thead>
+              <tr><th>Mac Unified Memory</th><th>Best Model</th><th>Speed / Quality</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>16 GB (M1/M2/M3/M4)</td><td><strong>LTX-Video 2B</strong> (MPS)</td><td>Fastest local T2V &amp; I2V</td></tr>
+              <tr><td>24 GB – 32 GB</td><td><strong>Wan 2.1 1.3B</strong> (MPS / ComfyUI)</td><td>Great motion physics &amp; aesthetics</td></tr>
+              <tr><td>36 GB – 64 GB+ (Max/Ultra)</td><td><strong>Wan 2.1 14B</strong> (MPS / ComfyUI GGUF)</td><td>Kling-tier cinematic fidelity</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="setup-step">
+          <h4>3. Launch Anytime</h4>
+          <pre class="code-block">./start.sh
+# Opens http://localhost:8000</pre>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-primary" data-close-dialog>Got it</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Dialog: Export Result -->
+  <dialog id="dialog-export" class="modal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Exported Storyboard Film</h3>
+        <button type="button" class="btn-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="modal-body" id="export-result-body">
+        <p>Stitching your shots…</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" data-close-dialog>Close</button>
+        <a id="export-download-link" class="btn-primary" download hidden>Download Film</a>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
