@@ -439,6 +439,48 @@ html, body {
   font-weight: 600;
 }
 
+.camera-reticle-wrap {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+  margin-top: 2px;
+}
+
+.reticle-frame-start {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.22);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.reticle-frame-end {
+  fill: rgba(229, 160, 75, 0.08);
+  stroke: var(--accent);
+  stroke-width: 1.4;
+}
+
+.reticle-vector {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.reticle-dot-start {
+  fill: var(--text-muted);
+}
+
+.reticle-dot-end {
+  fill: var(--accent);
+}
+
+.shot-card.dragging {
+  opacity: 0.45;
+}
+
+.shot-card.drag-over {
+  border-color: var(--accent);
+}
+
 .camera-sliders {
   display: flex;
   flex-direction: column;

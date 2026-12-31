@@ -33,10 +33,23 @@ Then open **http://127.0.0.1:8000** (it opens automatically on macOS).
 | **24 GB – 32 GB** | `Wan 2.1 1.3B (Apple MPS)` | Strong motion physics and prompt fidelity |
 | **36 GB – 64 GB+** (Max/Ultra) | `Wan 2.1 14B (Pro Mac MPS)` | Closest open-weights quality to Kling 2.0 |
 
+## Safe & 100% Local on Your Mac Mini
+
+- **Loopback-Only Binding (`127.0.0.1`)** — The studio server never binds to `0.0.0.0`, so no other device on your Wi-Fi or local network can access it.
+- **Strict Local CORS** — Only `http://127.0.0.1:8000` and `http://localhost:8000` are allowed; external websites in your browser cannot make requests to your studio.
+- **Zero Telemetry & Zero CDNs** — No analytics, no external fonts or scripts, and `HF_HUB_DISABLE_TELEMETRY=1` is enforced automatically in `start.sh` and `setup-mac.sh`.
+- **Upload & Path-Traversal Validation** — Uploaded keyframes and `@Element` references are verified with Pillow and capped at 25 MB, and all media paths are confined strictly inside `backend/data/media/`.
+- **100% Offline After Model Download** — Pre-download your model once, then generate forever with zero internet access required:
+
+```bash
+source .venv/bin/activate
+python download-models.py --model auto
+```
+
 ## Using with ComfyUI (Optional)
 
 If you prefer running quantized GGUF Wan 2.1 models in ComfyUI:
 1. Start ComfyUI locally on port `8188` (`python main.py --force-fp16`).
 2. Refresh Kinetix Studio — it will automatically detect `ComfyUI Connected`.
-3. Select **ComfyUI Local Bridge** in the Video Engine dropdown.
-4. Customize the API graph anytime in `backend/workflows/wan21_t2v_api.json`.
+3. Select **ComfyUI Local Bridge** in the Video Engine dropdown (automatically uses `wan21_t2v_api.json` for Text-to-Video and `wan21_i2v_api.json` when a Start Frame is attached).
+4. Customize the API graphs anytime in `backend/workflows/`.

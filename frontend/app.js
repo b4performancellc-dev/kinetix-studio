@@ -450,6 +450,29 @@ function renderTimeline() {
     const card = document.createElement("div");
     card.className = "shot-card";
     card.dataset.shotId = shot.id;
+    card.draggable = true;
+    card.addEventListener("dragstart", (e) => {
+      card.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", String(idx));
+    });
+    card.addEventListener("dragend", () => {
+      card.classList.remove("dragging");
+      document.querySelectorAll(".shot-card").forEach((c) => c.classList.remove("drag-over"));
+    });
+    card.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      card.classList.add("drag-over");
+    });
+    card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
+    card.addEventListener("drop", (e) => {
+      e.preventDefault();
+      card.classList.remove("drag-over");
+      const fromIdx = Number(e.dataTransfer.getData("text/plain"));
+      if (!Number.isNaN(fromIdx) && fromIdx !== idx) {
+        moveShot(fromIdx, idx);
+      }
+    });
 
     const top = document.createElement("div");
     top.className = "shot-top";
@@ -811,8 +834,19 @@ function bindUI() {
       state.camera.preset = "custom";
       $(`cam-${axis}-val`).textContent = val.toFixed(2);
       document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
+      updateCameraReticle();
     };
   }
+
+  // Cmd/Ctrl + Enter generates immediately from prompt box
+  $("prompt-input").addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      handleGenerate();
+    }
+  });
+
+  updateCameraReticle();
 
   $("engine-select").onchange = updateEngineNote;
   $("btn-generate").onclick = handleGenerate;
@@ -860,6 +894,27 @@ function bindUI() {
   });
 }
 
+function updateCameraReticle() {
+  const grp = $("reticle-end-group");
+  const vec = $("reticle-vector");
+  const dot = $("reticle-dot-end");
+  if (!grp || !vec || !dot) return;
+  const dx = state.camera.pan * 26;
+  const dy = -state.camera.tilt * 14;
+  const scale = Math.max(0.68, Math.min(1.28, 1 - state.camera.zoom * 0.28));
+  const rot = state.camera.roll * 14;
+  const cx = 110 + dx;
+  const cy = 37 + dy;
+  grp.setAttribute(
+    "transform",
+    `translate(${cx} ${cy}) rotate(${rot}) scale(${scale}) translate(-110 -37)`
+  );
+  vec.setAttribute("x2", String(cx));
+  vec.setAttribute("y2", String(cy));
+  dot.setAttribute("cx", String(cx));
+  dot.setAttribute("cy", String(cy));
+}
+
 function applyCameraPreset(presetName) {
   const vals = CAMERA_PRESETS[presetName] || CAMERA_PRESETS.static;
   state.camera = { preset: presetName, ...vals };
@@ -870,6 +925,7 @@ function applyCameraPreset(presetName) {
   document.querySelectorAll(".preset-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.preset === presetName);
   });
+  updateCameraReticle();
 }
 
 function escapeHtml(str) {

@@ -40,12 +40,18 @@ python -m pip install --upgrade pip
 echo "Installing Kinetix Studio core dependencies..."
 pip install -r requirements.txt
 
+export HF_HUB_DISABLE_TELEMETRY=1
+export DO_NOT_TRACK=1
+
 echo ""
 echo "Installing Apple Silicon MPS open-weights video engines (PyTorch + Diffusers for LTX-Video & Wan 2.1)..."
 pip install -r requirements-apple-silicon.txt
 
 echo ""
-echo "Setup complete! Launch Kinetix Studio anytime with:"
+echo "Setup complete! Optional: pre-download the best open-weights model for your Mac mini's RAM:"
+echo "  source .venv/bin/activate && python download-models.py --model auto"
+echo ""
+echo "Launch Kinetix Studio anytime (100% local, 127.0.0.1 loopback only) with:"
 echo "  ./start.sh"
 echo ""
-echo "Zero subscriptions. Zero API bills. Everything runs locally on your Mac."
+echo "Zero subscriptions. Zero API bills. Zero telemetry. Everything stays on your Mac mini."

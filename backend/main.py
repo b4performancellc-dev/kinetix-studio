@@ -40,12 +40,43 @@ app = FastAPI(
     version="1.0.0",
 )
 
+from io import BytesIO
+from PIL import Image
+
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB safety cap
+LOCAL_ORIGINS = [
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://127.0.0.1:8080",
+    "http://localhost:8080",
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=LOCAL_ORIGINS,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Content-Type"],
 )
+
+
+def _validate_image_bytes(content: bytes) -> None:
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds 25 MB local safety limit.")
+    try:
+        with Image.open(BytesIO(content)) as im:
+            im.verify()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Uploaded file is not a valid image.") from exc
+
+
+def _sanitize_media_relpath(rel_path: str) -> str:
+    if not rel_path:
+        return ""
+    candidate = (MEDIA_DIR / rel_path).resolve()
+    media_root = MEDIA_DIR.resolve()
+    if media_root not in candidate.parents:
+        raise HTTPException(status_code=400, detail="Invalid media path.")
+    return candidate.relative_to(media_root).as_posix()
 
 
 @app.on_event("startup")
@@ -154,9 +185,10 @@ async def upload_keyframe(project_id: str, file: UploadFile = File(...)) -> dict
     ext = Path(file.filename or "frame.png").suffix.lower()
     if ext not in (".png", ".jpg", ".jpeg", ".webp"):
         ext = ".png"
+    content = await file.read()
+    _validate_image_bytes(content)
     fname = f"{project_id}_{uuid.uuid4().hex[:10]}{ext}"
     dest = UPLOADS_DIR / fname
-    content = await file.read()
     dest.write_bytes(content)
     return {
         "path": f"uploads/{fname}",
@@ -201,8 +233,10 @@ async def create_element(
         ext = Path(image.filename).suffix.lower()
         if ext not in (".png", ".jpg", ".jpeg", ".webp"):
             ext = ".png"
+        content = await image.read()
+        _validate_image_bytes(content)
         fname = f"{eid}{ext}"
-        (UPLOADS_DIR / fname).write_bytes(await image.read())
+        (UPLOADS_DIR / fname).write_bytes(content)
         image_rel = f"uploads/{fname}"
 
     now = time.time()
@@ -322,8 +356,8 @@ def generate_clip(project_id: str, payload: GenerateRequest) -> dict[str, Any]:
                 payload.seed,
                 json.dumps(payload.camera.model_dump()),
                 json.dumps(payload.element_ids),
-                payload.start_frame_path,
-                payload.end_frame_path,
+                _sanitize_media_relpath(payload.start_frame_path),
+                _sanitize_media_relpath(payload.end_frame_path),
                 now,
             ),
         )

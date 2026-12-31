@@ -33,7 +33,17 @@ from .database import EXPORTS_DIR, MEDIA_DIR, RENDERS_DIR
 
 ProgressCallback = Callable[[int, str], None]
 
-COMFYUI_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
+import urllib.parse
+
+_raw_comfy = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
+_parsed_comfy = urllib.parse.urlparse(_raw_comfy)
+if (
+    _parsed_comfy.hostname not in ("127.0.0.1", "localhost", "::1")
+    and os.environ.get("ALLOW_REMOTE_COMFYUI") != "1"
+):
+    COMFYUI_URL = "http://127.0.0.1:8188"
+else:
+    COMFYUI_URL = _raw_comfy
 
 
 def detect_hardware() -> dict[str, Any]:
@@ -638,6 +648,25 @@ def _run_diffusers_mps(
 # 3. ComfyUI Local Bridge (Wan 2.1 / LTX-Video / First-Last Frame Workflows)
 # ---------------------------------------------------------------------------
 
+def _upload_image_to_comfyui(local_path: Path) -> str:
+    boundary = f"----KinetixComfy{int(time.time() * 1000)}"
+    img_bytes = local_path.read_bytes()
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="image"; filename="{local_path.name}"\r\n'
+        f"Content-Type: application/octet-stream\r\n\r\n"
+    ).encode("utf-8") + img_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    req = urllib.request.Request(
+        f"{COMFYUI_URL}/upload/image",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return data["name"]
+
+
 def _run_comfyui(
     job: dict[str, Any],
     enriched_prompt: str,
@@ -650,12 +679,20 @@ def _run_comfyui(
             "Start ComfyUI locally (python main.py --force-fp16) or switch to Apple MPS / Cinema Preview."
         )
 
-    on_progress(15, "Building ComfyUI Wan 2.1 workflow graph…")
+    start_rel = job.get("start_frame_path", "")
+    start_abs = (MEDIA_DIR / start_rel) if start_rel else None
+    use_i2v = bool(start_abs and start_abs.exists())
+
+    on_progress(15, f"Building ComfyUI Wan 2.1 {'I2V' if use_i2v else 'T2V'} workflow graph…")
     w, h = resolve_dimensions(job["aspect_ratio"], job.get("resolution", "480p"))
-    workflow_path = Path(__file__).resolve().parent / "workflows" / "wan21_t2v_api.json"
+    wf_name = "wan21_i2v_api.json" if use_i2v else "wan21_t2v_api.json"
+    workflow_path = Path(__file__).resolve().parent / "workflows" / wf_name
     workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
 
-    # Inject prompt, negative prompt, seed, and resolution into workflow nodes
+    uploaded_name = _upload_image_to_comfyui(start_abs) if use_i2v and start_abs else ""
+    length = max(17, min(81, int(float(job.get("duration", 4.0)) * 16) + 1))
+
+    # Inject prompt, negative prompt, seed, start frame, and resolution into workflow nodes
     for node in workflow.values():
         cls = node.get("class_type", "")
         inputs = node.get("inputs", {})
@@ -665,10 +702,13 @@ def _run_comfyui(
         elif cls == "CLIPTextEncode" and inputs.get("_role") == "negative":
             inputs["text"] = job.get("negative_prompt") or "blurry, watermark, distorted, low quality"
             inputs.pop("_role", None)
-        elif cls == "EmptyHunyuanLatentVideo":
+        elif cls == "LoadImage" and inputs.get("_role") == "start_frame":
+            inputs["image"] = uploaded_name
+            inputs.pop("_role", None)
+        elif cls in ("EmptyHunyuanLatentVideo", "WanImageToVideo"):
             inputs["width"] = w
             inputs["height"] = h
-            inputs["length"] = max(17, min(81, int(float(job.get("duration", 4.0)) * 16) + 1))
+            inputs["length"] = length
         elif cls == "KSampler":
             inputs["seed"] = int(job.get("seed", 42))
 
